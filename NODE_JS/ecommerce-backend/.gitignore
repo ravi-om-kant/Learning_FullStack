@@ -1,0 +1,19 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Secrets: only the example file is committed
+.env
+.env.*
+!.env.example
+
+# Runtime data: uploads, invoices, dev outbox files (and the isolated test copy)
+storage/
+storage-test/
+
+# Logs and OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

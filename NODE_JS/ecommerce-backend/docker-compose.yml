@@ -1,0 +1,48 @@
+# Local stack: PostgreSQL 17 + the API. Redis is your Upstash database (set in .env), so no Redis container is needed.
+#
+#   docker compose up -d --build
+#   npm run db:seed            # run on the host: the seed uses faker, a dev-only dependency
+#
+# NODE_ENV=development keeps the mock payment provider and the Ethereal test inbox available.
+# For production, set NODE_ENV=production and provide Stripe keys and real SMTP settings in .env (see README).
+name: shopwave
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ecommerce_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ecommerce_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: development
+      # Inside the compose network the database host is "db", not "localhost".
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/ecommerce_db
+      RUN_WORKER_IN_API: "true"
+      STORAGE_DIR: /app/storage
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./storage:/app/storage
+
+volumes:
+  pgdata:
