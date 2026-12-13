@@ -1,16 +1,16 @@
 # ShopWave — E-Commerce Frontend
-## Complete Plan: A to Z | Production-Grade | Skill-Builder
+## Complete Plan: A to Z | Production-Grade
 
 > **Goal:** Build the React/TypeScript frontend that plugs into the ShopWave backend
-> (Node.js/Express on `http://localhost:4000`). Every decision is explained so you
-> understand *why*, not just *what*.
+> (Node.js/Express on `http://localhost:4000`). Production users, production traffic.
+> Every decision is recorded with its reasoning so future changes are deliberate.
 
 ---
 
 ## Table of Contents
 
 1. [Technology Stack](#1-technology-stack)
-2. [State Management Decision — Zustand vs Redux](#2-state-management-decision--zustand-vs-redux)
+2. [State Management Decision — Redux Toolkit + RTK Query](#2-state-management-decision--redux-toolkit--rtk-query)
 3. [Folder Structure](#3-folder-structure)
 4. [API Integration Map](#4-api-integration-map)
 5. [Security Design](#5-security-design)
@@ -28,14 +28,14 @@
 | Bundler | **Vite** | 5.x | Fastest HMR; native ESM; zero config TS |
 | UI Framework | **React** | 18.x | Concurrent mode, Suspense, Server-safe hooks |
 | Language | **TypeScript** | 5.x | Catch bugs at compile-time; self-documents API contracts |
-| Routing | **React Router** | v6 | Nested routes, loaders, file-based organization |
-| Server State | **TanStack Query** | v5 | Caching, refetch, mutations — replaces raw `useEffect` for API calls |
-| Client State | **Zustand** | 4.x | Auth store + cart count; tiny (1KB) no-boilerplate store |
+| Routing | **React Router** | v6 | Nested routes, route guards, declarative layouts |
+| Client State | **Redux Toolkit** | 2.x | Auth + UI state in typed slices; DevTools; one team-wide pattern |
+| Server State | **RTK Query** | 2.x (in Redux Toolkit) | Caching, tag-based invalidation, request dedupe; replaces hand-written fetch/useEffect |
 | Styling | **Tailwind CSS** | 3.x | Utility-first; no naming fatigue; perfect for rapid iteration |
 | Components | **shadcn/ui** | latest | Radix primitives + Tailwind; accessible, unstyled, copy-pasted |
 | Forms | **React Hook Form** | 7.x | Performant; uncontrolled inputs; integrates with Zod |
 | Validation | **Zod** | 3.x | Same schemas the backend uses; share types end-to-end |
-| HTTP | **Axios** | 1.x | Interceptors for token refresh; request/response transforms |
+| HTTP | **Axios** | 1.x | Interceptors for token refresh; used as the RTK Query transport |
 | Notifications | **React Hot Toast** | 2.x | 1-line toasts; accessible; works in Suspense |
 | Icons | **Lucide React** | latest | Tree-shakable SVG icons |
 | Dates | **date-fns** | 3.x | Lightweight, immutable date helpers |
@@ -46,144 +46,86 @@
 ### Why these choices (the interview answer)
 
 ```
-React Query  = no more loading/error/data useState boilerplate
-Zustand      = Redux without the ceremony (no actions, no reducers)
-Tailwind     = no class name collisions; delete CSS safely
-shadcn/ui    = you OWN the component source; Radix handles a11y
-Zod          = validation runs in browser AND Node; one source of truth
+RTK Query      = caching, invalidation, dedupe; no loading/error useState boilerplate
+Redux Toolkit  = typed slices + Immer; DevTools show every state change and cache entry
+Tailwind       = no class name collisions; delete CSS safely
+shadcn/ui      = you OWN the component source; Radix handles a11y
+Zod            = validation runs in browser AND Node; one source of truth
 ```
 
 ---
 
-## 2. State Management Decision — Zustand vs Redux
+## 2. State Management Decision — Redux Toolkit + RTK Query
 
-### The myth: "More data → Redux"
-
-The amount of data has **nothing to do** with which state manager you need.
-Ask yourself: **where does that data actually live?**
+### Decision record
 
 ```
-1,000 products   → PostgreSQL (backend)
-342 orders       → PostgreSQL (backend)
-Cart items       → Redis (backend)
+Status:        Accepted — 2026-12-03
+Decision:      Redux Toolkit for client state, RTK Query for server state.
+               One library family, one pattern, one place to look.
+Alternative:   Zustand (client state) + TanStack Query (server state).
+               Equally production-grade for this app. Not chosen. See below.
 ```
 
-None of that lives in your frontend store. It lives on the server.
-Your frontend just **fetches and displays** it.
+**Why Redux Toolkit + RTK Query**
+
+- The team already knows Redux, so the pattern is shared, reviewable, and easy to hand over.
+- One library covers both kinds of state. There is no boundary to agree on between two libraries.
+- Redux DevTools shows every action and every API cache entry. This matters when diagnosing a customer-reported stale cart or price.
+- Tag-based invalidation keeps related views in sync. Updating a product refreshes the product list and detail page together.
+- Conventions are explicit (slices, typed hooks, injected endpoints), which scales as more developers join.
+
+**Trade-offs accepted**
+
+- More setup than Zustand. Mitigated by the slice and endpoint structure in section 3.
+- Larger bundle than Zustand. Mitigated by route-level code splitting (Sprint 8).
+
+**Zustand alternative (documented, not chosen)**
+
+Zustand plus TanStack Query would be the better pick for a small team that wants minimal boilerplate. Revisit this decision only if the team size, the client-state complexity, or the bundle budget changes materially.
 
 ### Two kinds of state
 
 ```
-Server state  → data that lives on the server, your UI borrows it
-              → TanStack Query handles this (caching, refetch, pagination)
+Server state  → data the backend owns; the UI borrows it
+              → RTK Query (caching, refetch, tag invalidation)
 
-Client state  → data that only exists in the browser
-              → auth token, cart drawer open/closed, selected theme
-              → THIS is what Zustand or Redux manages
+Client state  → data only this browser owns, shared across components
+              → Redux slices (authSlice, cartUiSlice)
+
+Local state   → data one component needs
+              → useState / React Hook Form (never Redux)
 ```
 
-### For ShopWave — what is actually client state?
+### For ShopWave — where each piece of data lives
 
 ```
-Products list        → TanStack Query  (server state)
-Orders history       → TanStack Query  (server state)
-Cart items           → TanStack Query  (server state)
-Logged-in user info  → Zustand ← tiny
-Access token         → Zustand ← tiny
-Cart drawer open?    → Zustand ← tiny
+Products list              → RTK Query      (server state)
+Orders history             → RTK Query      (server state)
+Cart items                 → RTK Query      (server state; Redis-backed)
+Profile details            → RTK Query      (server state)
+Addresses, wishlist        → RTK Query      (server state)
+Access token               → authSlice      (memory only, never persisted)
+Logged-in user identity    → authSlice      (drives route guards)
+Cart drawer open/closed    → cartUiSlice    (client state)
+Selected size on PDP       → useState       (local state)
+Checkout form fields       → React Hook Form (local state)
 ```
-
-The "ample data" of an e-commerce site is all server state.
-Actual client state is ~5 fields. Redux for 5 fields is a cannon to kill a fly.
-
----
-
-### When Redux IS the right choice
-
-Redux makes sense when you have **complex client-owned state** that:
-- Changes frequently from many different places simultaneously
-- Needs to be predictable and traceable (who changed what, when)
-- Has many async side effects that depend on each other
-
-#### Real examples where Redux wins
-
-**1. Collaborative Document Editor (Google Docs clone)**
-```
-User A types → state changes
-User B types → state changes
-User C deletes → state changes
-Undo/Redo history → 50 state snapshots
-
-Who changed what? When? Can I replay it?
-→ Redux time-travel debugging is built for this.
-```
-
-**2. Trading / Stock Dashboard**
-```
-Live prices updating every 500ms
-Multiple watchlists open simultaneously
-Active orders streaming in via WebSocket
-All panels reading the same data
-
-→ Redux's strict unidirectional flow prevents race conditions.
-```
-
-**3. Complex Multi-Step Workflow (Insurance, Tax, Legal apps)**
-```
-Step 1 → personal details
-Step 2 → incident details
-Step 3 → upload documents
-Step 4 → review & submit
-
-User jumps back to Step 1, changes something →
-Steps 3 and 4 must react. Save draft. Resume later.
-
-→ Redux Toolkit makes state transitions explicit and auditable.
-```
-
-**4. Enterprise Admin Panel (10+ developers)**
-```
-50 modules, 10 devs working simultaneously, junior devs on team.
-You NEED strict patterns everyone follows.
-Redux DevTools to debug "who broke the state".
-
-→ Redux enforces one way to do things.
-   Zustand gives too much freedom at this team scale.
-```
-
-**5. Offline-First PWA (Field inspection, delivery apps)**
-```
-App used in areas with no internet.
-All data lives CLIENT-SIDE until sync.
-50-field forms, photos, equipment status — stored locally.
-
-→ This is genuinely client-owned state.
-   Redux + Redux Persist is the standard pattern here.
-```
-
----
-
-### Quick reference table
-
-| App Type | Use |
-|---|---|
-| E-commerce storefront | Zustand + TanStack Query ✓ |
-| Blog / news site | TanStack Query only |
-| Trading dashboard | Redux Toolkit |
-| Google Docs clone | Redux Toolkit |
-| Offline field inspection app | Redux + Redux Persist |
-| Enterprise ERP (large team) | Redux Toolkit |
-| Small SaaS tool | Zustand + TanStack Query |
 
 ### The one-line test
 
 > **"If you disabled the internet right now, would your app still have important data to manage?"**
 
-- **Yes** → Redux (data lives on the client)
-- **No** → Zustand + TanStack Query (data lives on the server)
+- **Yes** → the data is client-owned → Redux slice
+- **No** → the data is server-owned → RTK Query
 
-For ShopWave — no internet means no products, no cart, no orders worth showing.
-The data lives on the server. **Zustand wins.**
+For ShopWave, no internet means no products, no cart, and no orders worth showing. Server data goes through RTK Query. The access token and UI flags are the only real client state.
+
+### When Redux pays off (context for future features)
+
+- Client state that changes from many places at once, such as a live trading dashboard
+- Multi-step workflows where steps depend on each other and drafts must survive navigation
+- Offline-first apps that must store data locally until sync (add Redux Persist at that point, not before)
 
 ---
 
@@ -191,30 +133,34 @@ The data lives on the server. **Zustand wins.**
 
 ```
 ecommerce-frontend/
-├── public/                     # Static assets
+├── public/                         # Static assets
 │   └── favicon.ico
 ├── src/
-│   ├── api/                    # Axios client + all endpoint functions
-│   │   ├── client.ts           # Axios instance + interceptors
-│   │   ├── auth.api.ts
-│   │   ├── catalog.api.ts
-│   │   ├── cart.api.ts
-│   │   ├── orders.api.ts
-│   │   ├── payments.api.ts
-│   │   ├── account.api.ts
-│   │   └── admin.api.ts
-│   ├── components/             # Shared UI
-│   │   ├── ui/                 # shadcn/ui components (Button, Input, etc.)
-│   │   ├── layout/             # Navbar, Footer, Sidebar
-│   │   ├── product/            # ProductCard, ProductGrid, StarRating
-│   │   ├── cart/               # CartDrawer, CartItem
-│   │   └── common/             # LoadingSpinner, ErrorBoundary, EmptyState
-│   ├── hooks/                  # Custom hooks
-│   │   ├── useAuth.ts
-│   │   ├── useCart.ts
+│   ├── api/                        # Transport + RTK Query API definition
+│   │   ├── axiosClient.ts          # Axios instance, interceptors, single-flight refresh
+│   │   ├── axiosBaseQuery.ts       # RTK Query baseQuery adapter over axiosClient
+│   │   ├── baseApi.ts              # createApi: reducerPath, tagTypes, no endpoints
+│   │   └── endpoints/              # Each file calls baseApi.injectEndpoints()
+│   │       ├── auth.api.ts
+│   │       ├── catalog.api.ts
+│   │       ├── cart.api.ts
+│   │       ├── orders.api.ts
+│   │       ├── payments.api.ts
+│   │       ├── account.api.ts
+│   │       └── admin.api.ts
+│   ├── components/                 # Shared UI
+│   │   ├── ui/                     # shadcn/ui components (Button, Input, etc.)
+│   │   ├── layout/                 # Navbar, Footer, Sidebar
+│   │   ├── product/                # ProductCard, ProductGrid, StarRating
+│   │   ├── cart/                   # CartDrawer, CartItem
+│   │   └── common/                 # LoadingSpinner, ErrorBoundary, EmptyState
+│   ├── hooks/                      # Custom hooks (thin wrappers over store)
+│   │   ├── useAuth.ts              # selects authSlice via useAppSelector
+│   │   ├── useCart.ts              # cart items (RTK Query) + drawer state (slice)
 │   │   └── useToast.ts
-│   ├── pages/                  # Route-level components (one per URL)
+│   ├── pages/                      # Route-level components (one per URL)
 │   │   ├── Home.tsx
+│   │   ├── Cart.tsx
 │   │   ├── auth/
 │   │   │   ├── Login.tsx
 │   │   │   ├── Register.tsx
@@ -240,26 +186,29 @@ ecommerce-frontend/
 │   │       ├── Users.tsx
 │   │       ├── Products.tsx
 │   │       └── AdminOrders.tsx
-│   ├── store/                  # Zustand stores
-│   │   ├── authStore.ts        # user, tokens, login/logout actions
-│   │   └── cartStore.ts        # itemCount, open/close drawer
-│   ├── types/                  # TypeScript interfaces
+│   ├── store/                      # Redux Toolkit
+│   │   ├── index.ts                # configureStore; exports store, RootState, AppDispatch
+│   │   ├── hooks.ts                # useAppDispatch, useAppSelector (typed)
+│   │   └── slices/
+│   │       ├── authSlice.ts        # user, accessToken, status; setCredentials, clearAuth
+│   │       └── cartUiSlice.ts      # drawer open/closed
+│   ├── types/                      # TypeScript interfaces
 │   │   ├── auth.types.ts
 │   │   ├── product.types.ts
 │   │   └── order.types.ts
-│   ├── lib/                    # Pure helpers
-│   │   ├── utils.ts            # cn() helper (Tailwind class merge)
-│   │   ├── currency.ts         # formatCents(1999) → "$19.99"
-│   │   └── date.ts             # formatDate helpers
+│   ├── lib/                        # Pure helpers
+│   │   ├── utils.ts                # cn() helper (Tailwind class merge)
+│   │   ├── currency.ts             # formatCents(1999) → "$19.99"
+│   │   └── date.ts                 # formatDate helpers
 │   ├── routes/
-│   │   ├── index.tsx           # Route tree
-│   │   ├── ProtectedRoute.tsx  # Redirect if not logged in
-│   │   └── AdminRoute.tsx      # Redirect if not ADMIN
+│   │   ├── index.tsx               # Route tree
+│   │   ├── ProtectedRoute.tsx      # Redirect if not logged in
+│   │   └── AdminRoute.tsx          # Redirect if not ADMIN
 │   ├── App.tsx
 │   ├── main.tsx
-│   └── index.css               # Tailwind directives
-├── .env.development            # VITE_API_URL=http://localhost:4000
-├── .env.production             # VITE_API_URL=https://api.shopwave.com
+│   └── index.css                   # Tailwind directives
+├── .env.development                # VITE_API_URL=http://localhost:4000
+├── .env.production                 # VITE_API_URL=https://api.shopwave.com
 ├── index.html
 ├── vite.config.ts
 ├── tailwind.config.ts
@@ -268,13 +217,48 @@ ecommerce-frontend/
 └── package.json
 ```
 
+### Current status (2026-12-03)
+
+- Installed: `@reduxjs/toolkit`, `react-redux`. Removed: `zustand`, `@tanstack/react-query`, `@tanstack/react-query-devtools` (no source file imported them).
+- Created, still empty: `store/` (index, hooks, slices/authSlice, slices/cartUiSlice); `api/baseApi.ts`, `api/axiosBaseQuery.ts`, and all seven `api/endpoints/*.api.ts`. Filled in by SP-004 and SP-005.
+
+### Dependency direction (avoid circular imports)
+
+```
+store/index.ts  →  api/baseApi.ts  →  api/axiosBaseQuery.ts  →  api/axiosClient.ts
+```
+
+`axiosClient.ts` never imports the store. The store registers its token accessors and
+logout/refresh callbacks into `axiosClient.ts` once at startup. Importing the store from
+`axiosClient.ts` would create a cycle.
+
+### Naming Conventions
+
+| Thing | Rule | Example |
+|---|---|---|
+| Slice file | `<domain>Slice.ts` in `store/slices/` | `authSlice.ts`, `cartUiSlice.ts` |
+| Slice `name` | Matches the domain, no suffix | `"auth"`, `"cartUi"` |
+| Client-state slice | Suffix `Ui` when it holds UI flags, not server data | `cartUiSlice` (drawer), never `cartSlice` |
+| Server data | No slice. RTK Query owns it under `src/api/endpoints/` | cart items come from `useGetCartQuery` |
+| Slice exports | Named actions, named selectors, default reducer | `export default authSlice.reducer` |
+| Typed hooks | Only in `store/hooks.ts`. Components never import `useSelector` directly | `useAppSelector(selectCurrentUser)` |
+| Custom hooks | `use<Thing>.ts` in `src/hooks/`. Use `.ts` unless the file returns JSX | `useAuth.ts` (not `.tsx`) |
+| Types | `<domain>.types.ts` only, all in `src/types/`. Never a `*.type.ts` or a types file inside `hooks/` | `user.types.ts`, `auth.types.ts` |
+| Store imports | Store may import `api/` and `types/`. It never imports `pages/`, `components/`, or `routes/` | enforced by review |
+
+Store wiring: `main.tsx` wraps `<App />` in `<Provider store={store}>` (react-redux), and
+`App.tsx` stays free of store setup.
+
 ---
 
 ## 4. API Integration Map
 
 > Backend base URL: `http://localhost:4000/api/v1`
 
-### Auth (src/api/auth.api.ts)
+Every endpoint below is defined as an RTK Query endpoint with `baseApi.injectEndpoints()`
+in `src/api/endpoints/*.api.ts`. Each endpoint declares `providesTags` or `invalidatesTags`.
+
+### Auth (src/api/endpoints/auth.api.ts)
 
 | Frontend Action | Method | Endpoint |
 |---|---|---|
@@ -357,26 +341,38 @@ ecommerce-frontend/
 ### Token Storage — The Most Important Decision
 
 ```
-❌ localStorage  → XSS can steal tokens → attacker gets full account access
-❌ sessionStorage → same risk as localStorage
-✅ Memory (Zustand) → JS theft still possible but token dies on tab close
-✅ HttpOnly Cookie → JS cannot read it at all (BEST for refresh token)
+❌ localStorage     → XSS can steal tokens → attacker gets full account access
+❌ sessionStorage   → same risk as localStorage
+❌ redux-persist    → writes the access token to storage; same risk
+✅ Redux memory     → authSlice holds the token; dies on tab close; never persisted
+✅ HttpOnly Cookie  → JS cannot read it at all (BEST for refresh token)
 ```
 
 **Decision:**
-- `accessToken` → stored in Zustand memory only (never persisted)
-- `refreshToken` → sent as HttpOnly cookie by the backend (/api/v1/auth endpoints only)
-- On page refresh → call `/auth/refresh` immediately (cookie is sent automatically)
+- `accessToken` → held in `authSlice` memory only. Never persisted, never serialized to storage.
+- `refreshToken` → sent as HttpOnly cookie by the backend (`/api/v1/auth` endpoints only).
+- On page load → call `/auth/refresh` once (cookie is sent automatically) to restore the session.
 
 ### Axios Interceptor Strategy
 
 ```
 Request interceptor  → attach Authorization: Bearer <accessToken>
-Response interceptor → on 401, try /auth/refresh once, replay original request
-                       on second 401, dispatch logout + redirect to /login
+Response interceptor → on 401 (and the failing request is not /auth/refresh itself):
+                       join the in-flight refresh, or start one
+                       → retry the original request once with the new token
+                       → refresh fails: dispatch clearAuth, redirect to /login
 ```
 
-This is called the **silent token refresh** pattern. Interview-ready concept.
+This is the **silent token refresh** pattern.
+
+**Single-flight refresh (required):** when the access token expires, many requests can
+fail with 401 at the same moment. Each must not fire its own `/auth/refresh`. The first 401
+starts one refresh promise; every other 401 awaits that same promise. Without this, a token
+expiry wave at 1M users becomes a refresh stampede against the backend.
+
+**Store wiring:** `axiosClient.ts` exposes a `registerAuthHandlers({ getToken, onRefreshed, onLogout })`
+function. `store/index.ts` calls it once at startup. This keeps the dependency direction
+one-way (see section 3).
 
 ### CSRF Protection
 
@@ -410,13 +406,13 @@ Add to `index.html`:
 |---|---|---|---|
 | SP-001 | Scaffold Vite + React + TS project | 1 | Vite config, TSConfig paths |
 | SP-002 | Install & configure Tailwind + shadcn/ui | 1 | CSS toolchain, cn() utility |
-| SP-003 | Setup React Router v6 (route tree, nested routes) | 2 | Outlet, loader pattern |
-| SP-004 | Axios client with base URL + interceptors | 3 | Token refresh flow, retry logic |
-| SP-005 | Zustand auth store (login/logout/refresh on mount) | 3 | State management without Redux |
-| SP-006 | Layout: Navbar + Footer + mobile menu | 2 | Responsive Tailwind, Zustand reading |
-| SP-007 | ProtectedRoute + AdminRoute guards | 1 | HOC pattern, declarative auth |
+| SP-003 | Setup React Router v6 (route tree, nested routes) | 2 | Outlet, route guards |
+| SP-004 | Axios client: base URL, interceptors, single-flight token refresh | 3 | Token refresh flow, retry logic, concurrency |
+| SP-005 | Redux store: configureStore, typed hooks, authSlice, RTK Query baseApi over axios | 5 | Slices, typed hooks, RTK Query setup |
+| SP-006 | Layout: Navbar + Footer + mobile menu | 2 | Responsive Tailwind, reading Redux state |
+| SP-007 | ProtectedRoute + AdminRoute guards (via useAuth) | 1 | HOC pattern, declarative auth |
 
-**Sprint 1 Total: 13 points**
+**Sprint 1 Total: 15 points**
 
 ---
 
@@ -424,7 +420,7 @@ Add to `index.html`:
 
 | ID | Story | Points | What You Learn |
 |---|---|---|---|
-| SP-008 | Login page (email/password + form validation) | 3 | RHF + Zod, mutation |
+| SP-008 | Login page (email/password + form validation) | 3 | RHF + Zod, RTK Query mutation, dispatch setCredentials |
 | SP-009 | Register page | 2 | Multi-field validation, optimistic UI |
 | SP-010 | Verify email page (token from URL param) | 1 | useSearchParams, one-time flow |
 | SP-011 | Forgot password page | 1 | Quiet success (don't leak email existence) |
@@ -440,8 +436,8 @@ Add to `index.html`:
 
 | ID | Story | Points | What You Learn |
 |---|---|---|---|
-| SP-015 | Home page: hero + featured products + categories | 3 | Suspense, skeleton loaders |
-| SP-016 | Product listing page with filters (price, category) | 5 | URL search params as filter state |
+| SP-015 | Home page: hero + featured products + categories | 3 | Suspense, skeleton loaders, RTK Query hooks |
+| SP-016 | Product listing page with filters (price, category) | 5 | URL search params as filter state, query args |
 | SP-017 | Product detail page (images, description, quantity) | 3 | Image gallery, slug routing |
 | SP-018 | Live search (debounced, 300ms) | 2 | useDebounce hook, query abort |
 | SP-019 | Pagination component | 1 | Page param in URL |
@@ -455,10 +451,10 @@ Add to `index.html`:
 
 | ID | Story | Points | What You Learn |
 |---|---|---|---|
-| SP-021 | Cart drawer (slide-in from right) | 3 | Radix Dialog, Zustand open/close |
-| SP-022 | Add to cart button (optimistic update) | 2 | useMutation + optimistic rollback |
+| SP-021 | Cart drawer (slide-in from right) | 3 | Radix Dialog, cartUiSlice open/close |
+| SP-022 | Add to cart button (optimistic update) | 2 | RTK Query mutation + onQueryStarted optimistic update and rollback |
 | SP-023 | Cart item quantity increment/decrement | 2 | Debounced PATCH request |
-| SP-024 | Cart total with line items | 1 | Computed values in Zustand |
+| SP-024 | Cart total with line items | 1 | Derived values with createSelector |
 | SP-025 | Wishlist toggle button (heart icon) | 2 | Authenticated action, 401 redirect |
 
 **Sprint 4 Total: 10 points**
@@ -474,7 +470,7 @@ Add to `index.html`:
 | SP-028 | Checkout page — step 3: order summary | 1 | Confirm before pay |
 | SP-029 | Mock payment (confirm button, no card UI) | 2 | Idempotency key on frontend |
 | SP-030 | Stripe Elements card input | 5 | PCI compliance, Stripe.js, Elements |
-| SP-031 | Order confirmation page | 1 | useNavigate after mutation |
+| SP-031 | Order confirmation page | 1 | Navigate after mutation success |
 | SP-032 | Order history list | 2 | Status badge, date formatting |
 | SP-033 | Order detail page | 2 | Timeline, invoice download link |
 | SP-034 | Invoice PDF download | 1 | blob response, createObjectURL |
@@ -487,7 +483,7 @@ Add to `index.html`:
 
 | ID | Story | Points | What You Learn |
 |---|---|---|---|
-| SP-035 | Profile page (edit name, phone, avatar upload) | 3 | File input, multipart/form-data |
+| SP-035 | Profile page (edit name, phone, avatar upload) | 3 | File input, multipart/form-data, tag invalidation |
 | SP-036 | Address book CRUD | 3 | Full CRUD in one page, default toggle |
 | SP-037 | Active sessions list + revoke | 2 | Security-aware UI, device info |
 | SP-038 | Product review form (stars + text, only after purchase) | 3 | Controlled star input, 403 handling |
@@ -503,7 +499,7 @@ Add to `index.html`:
 |---|---|---|---|
 | SP-040 | Admin dashboard (revenue, orders, users stats) | 3 | Charts (recharts), stat tiles |
 | SP-041 | User management table (search, suspend, role) | 3 | Server-side paginated table |
-| SP-042 | Product management (list, create, edit, delete) | 5 | Image upload, rich form |
+| SP-042 | Product management (list, create, edit, delete) | 5 | Image upload, rich form, tag invalidation |
 | SP-043 | Product image upload (multi-image, re-order) | 3 | File drag-and-drop, preview |
 | SP-044 | Order management (filter by status, update) | 3 | Status state machine on UI |
 | SP-045 | Coupon management (create, list, delete) | 2 | Form + date picker |
@@ -522,14 +518,15 @@ Add to `index.html`:
 | SP-049 | Responsive design audit (mobile) | 2 | Tailwind sm/md/lg breakpoints |
 | SP-050 | SEO: document title + meta tags per page | 1 | react-helmet or useEffect title |
 | SP-051 | Environment config (.env.development, .env.production) | 1 | VITE_ prefix rules |
-| SP-052 | Unit tests for Axios interceptors + auth store | 3 | Vitest, msw (mock service worker) |
+| SP-052 | Unit tests for Axios interceptors, single-flight refresh, and auth slice | 3 | Vitest, msw (mock service worker) |
 | SP-053 | Accessibility audit (keyboard nav, ARIA) | 2 | axe-core, skip links |
+| SP-054 | Route-level code splitting (React.lazy) for bundle size | 2 | Dynamic import, Suspense boundaries, admin code excluded from customer bundle |
 
-**Sprint 8 Total: 13 points**
+**Sprint 8 Total: 15 points**
 
 ---
 
-### Grand Total: ~114 Story Points (~35–45 developer-days at learning pace)
+### Grand Total: ~116 Story Points (~35–45 developer-days)
 
 ---
 
@@ -782,14 +779,14 @@ After completing each epic you should be able to answer:
 
 | Epic | You Should Understand |
 |---|---|
-| 1 — Foundation | Why Vite beats CRA; how Axios interceptors chain; Zustand vs Redux |
-| 2 — Auth | Silent token refresh; why access tokens live in memory not localStorage |
-| 3 — Catalog | URL as state (why filters live in searchParams not useState) |
-| 4 — Cart | Optimistic updates and rollback; why cart lives in Redis not DB |
+| 1 — Foundation | Why Redux Toolkit over plain Redux; how Axios interceptors chain; why RTK Query needs a custom baseQuery to keep Axios |
+| 2 — Auth | Silent token refresh with a single in-flight refresh; why access tokens live in Redux memory, never in localStorage or redux-persist |
+| 3 — Catalog | URL as state (why filters live in searchParams not Redux); how RTK Query caches by query args |
+| 4 — Cart | Optimistic updates and rollback with `onQueryStarted`; why cart lives in Redis not DB |
 | 5 — Checkout | Idempotency keys; PCI compliance and why Stripe Elements exist |
-| 6 — Account | File upload (multipart/form-data) in React |
+| 6 — Account | File upload (multipart/form-data) in React; tag-based invalidation after a mutation |
 | 7 — Admin | Role-based rendering; why the backend still checks RBAC even if frontend hides the button |
-| 8 — Polish | Why CSP headers exist; what an error boundary prevents |
+| 8 — Polish | Why CSP headers exist; what an error boundary prevents; why route-level code splitting shrinks the customer bundle |
 
 ---
 
@@ -800,6 +797,9 @@ After completing each epic you should be able to answer:
 npm create vite@latest ecommerce-frontend -- --template react-ts
 cd ecommerce-frontend
 npm install
+
+# State management, HTTP, and forms
+npm install @reduxjs/toolkit react-redux axios react-hook-form zod
 
 # Dev server (connects to backend on :4000)
 npm run dev        # → http://localhost:5173
@@ -833,13 +833,15 @@ open http://localhost:4000/api/docs
 
 | Epic | Read First |
 |---|---|
+| Foundation | [Redux Toolkit Quick Start](https://redux-toolkit.js.org/tutorials/quick-start) |
 | Foundation | [React Router v6 Tutorial](https://reactrouter.com/en/main/start/tutorial) |
-| Auth | [TanStack Query mutations](https://tanstack.com/query/latest/docs/framework/react/guides/mutations) |
+| Auth | [RTK Query mutations](https://redux-toolkit.js.org/rtk-query/usage/mutations) |
+| Auth | [RTK Query custom baseQuery](https://redux-toolkit.js.org/rtk-query/usage/customizing-queries) |
 | Catalog | [URL as state — React Router searchParams](https://reactrouter.com/en/main/hooks/use-search-params) |
-| Cart | [TanStack Query optimistic updates](https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates) |
+| Cart | [RTK Query optimistic updates](https://redux-toolkit.js.org/rtk-query/usage/optimistic-updates) |
 | Checkout | [Stripe React Elements docs](https://stripe.com/docs/stripe-js/react) |
 | Admin | [TanStack Table](https://tanstack.com/table/latest) for sortable/paginated tables |
 
 ---
 
-*Plan version 1.0 — 2026-11-30 — ShopWave Frontend*
+*Plan version 1.1 — 2026-12-03 — ShopWave Frontend. Supersedes v1.0 (Zustand + TanStack Query); see section 2 for the decision record.*
