@@ -101,6 +101,28 @@ The backend (localhost:4000) must be running with the seed accounts.
 - Tests that depend on each other's data or order.
 - Testing against a shared database with changing data.
 
-## 9. Link to Postman
+## 9. ShopWave configuration (code provided on request)
+
+The generated config was changed for two servers (see `playwright.config.ts`):
+
+| Setting | Generated | Now | Why |
+|---|---|---|---|
+| `use.baseURL` | `process.env.VITE_API_URL` | `http://localhost:5173` (env override `E2E_BASE_URL`) | `VITE_API_URL` is the API (`:4000/api/v1`), not the page. The Playwright config runs in Node and does not read Vite's `.env`, so it was also `undefined`. |
+| `webServer` | commented out | array: backend `npm run dev` (waits on `/ready`) + frontend `npm run dev -- --port 5173 --strictPort` | Tests need both servers. `/ready` checks Postgres and Redis, `/health` only checks the process. `--strictPort` fails instead of silently moving to 5174, which would break `baseURL`. |
+| `projects` | 5 browsers | `chromium` only | Each test ran 5 times. Edge and Chrome also need those browsers installed. |
+| `trace` / `screenshot` | `on-first-retry` / none | `retain-on-failure` / `only-on-failure` | Locally `retries` is 0, so a trace on retry never happened. |
+| `reporter` | `html` | `list` + `html` with `open: 'never'` | Terminal output, and the browser report does not pop up. |
+
+Other changes:
+- `tsconfig.node.json` `include` now has `playwright.config.ts` and `e2e`, so the editor knows Node's `process`.
+- `package.json` scripts: `test:e2e`, `test:e2e:ui`, `test:e2e:report`.
+- `e2e/smoke.spec.ts`: checks the backend `/ready` and that `/login` renders. It tests the setup, not business logic.
+
+Things to remember:
+- The backend `.env` has `RATE_LIMIT_SCALE=10` (dev only). Many login tests in a row can still hit rate limits, so reuse a saved login (`storageState`) later.
+- `reuseExistingServer` is true locally (use the servers you already started) and false in CI (always start fresh).
+- The backend directory is a relative path (`../../NODE_JS/ecommerce-backend`). Override it with `E2E_BACKEND_DIR` if the folders move.
+
+## 10. Link to Postman
 
 Postman CLI can wrap Playwright runs (`postman application test`) to capture the API traffic the tests make and check it against an API contract. This is optional and separate from writing the tests.

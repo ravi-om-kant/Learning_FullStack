@@ -76,3 +76,38 @@ After build, against a started app and backend, on pull requests for a small smo
 
 **21. What is the test pyramid and where does E2E sit?**
 Many unit tests, fewer component/integration tests, and a small number of E2E tests at the top.
+
+## Added after the auth tests were written
+
+**22. Test code runs in Node but the app runs in the browser. How do you read app state from a test?**
+`page.evaluate(fn)`: `fn` is serialised, runs in the browser, and returns plain JSON to Node. Variables are not shared, so pass inputs as the second argument.
+
+**23. How do you read Redux state in an E2E test, and what is the security risk?**
+Expose the store on `window` only when `import.meta.env.DEV` is true, so the production build strips it. The store holds the access token, so exposing it in production would let any injected script read it. Better still, assert visible behaviour when the UI allows it.
+
+**24. Why should a helper return `hasToken: boolean` and not the token?**
+Values returned from `page.evaluate` are saved in traces and reports, so a secret would leak into test artifacts.
+
+**25. Why did the browser close right after login, and how do you keep it open?**
+A test's browser context closes when the test function ends. Keep the test running (a wait loop with a raised `test.setTimeout`), or use `page.pause()` or `--debug`.
+
+**26. Polling every 15 seconds vs `store.subscribe`: when would polling miss a bug?**
+If the state is cleared and restored between two checks. `subscribe` runs on every dispatched action, so the recorder sees every change.
+
+**27. What does `expect.poll` do and when do you use it?**
+It retries any async function until the matcher passes or times out. Use it for values that are not page elements, such as Redux state set by an async mutation.
+
+**28. `test.fixme` vs `test.skip`?**
+Both do not run. `fixme` marks a known bug or missing feature you intend to fix, and it shows in the report. `skip` is for conditions such as "not on this OS".
+
+**29. Why does `page.goto()` after login log the user out in this app?**
+`goto` is a full page load, which discards JavaScript memory. The access token lives only in memory, so without a session-restore step (refresh cookie, then `/users/me`) the user is logged out. The E2E test "reload keeps me logged in" is the acceptance test for that feature.
+
+**30. How do you generate one test per role without copy-paste?**
+Loop over a list of cases and call `test(...)` inside the loop. Each iteration registers a separate test with its own name.
+
+**31. Three timeouts in Playwright?**
+Test (30 s default), expect (5 s default), and action/navigation timeouts. A test that waits on purpose must raise the test timeout.
+
+**32. Why does a fresh browser context per test matter?**
+Isolated cookies and storage, so tests do not depend on each other's login or data, and can run in parallel.

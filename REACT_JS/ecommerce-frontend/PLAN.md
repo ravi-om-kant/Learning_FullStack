@@ -18,6 +18,7 @@
 7. [Page Designs (ASCII Wireframes)](#7-page-designs-ascii-wireframes)
 8. [Learning Milestones](#8-learning-milestones)
 9. [Run & Test Commands](#9-run--test-commands)
+10. [Testing Strategy & Environment Files](#10-testing-strategy--environment-files)
 
 ---
 
@@ -25,22 +26,23 @@
 
 | Layer | Library | Version | Why |
 |---|---|---|---|
-| Bundler | **Vite** | 5.x | Fastest HMR; native ESM; zero config TS |
-| UI Framework | **React** | 18.x | Concurrent mode, Suspense, Server-safe hooks |
-| Language | **TypeScript** | 5.x | Catch bugs at compile-time; self-documents API contracts |
-| Routing | **React Router** | v6 | Nested routes, route guards, declarative layouts |
+| Bundler | **Vite** | 8.x | Fastest HMR; native ESM; zero config TS |
+| UI Framework | **React** | 19.x | Concurrent mode, Suspense, Server-safe hooks |
+| Language | **TypeScript** | 6.x | Catch bugs at compile-time; self-documents API contracts. `erasableSyntaxOnly` is on, so no native `enum` (see naming conventions) |
+| Routing | **React Router** | v7 (`react-router-dom`) | Nested routes, route guards, declarative layouts |
 | Client State | **Redux Toolkit** | 2.x | Auth + UI state in typed slices; DevTools; one team-wide pattern |
 | Server State | **RTK Query** | 2.x (in Redux Toolkit) | Caching, tag-based invalidation, request dedupe; replaces hand-written fetch/useEffect |
-| Styling | **Tailwind CSS** | 3.x | Utility-first; no naming fatigue; perfect for rapid iteration |
-| Components | **shadcn/ui** | latest | Radix primitives + Tailwind; accessible, unstyled, copy-pasted |
-| Forms | **React Hook Form** | 7.x | Performant; uncontrolled inputs; integrates with Zod |
-| Validation | **Zod** | 3.x | Same schemas the backend uses; share types end-to-end |
+| Styling | **Tailwind CSS** | 4.x (`@tailwindcss/vite`) | Utility-first; no naming fatigue; perfect for rapid iteration. v4 is CSS-first: `@import "tailwindcss"` in `index.css`, no `tailwind.config.ts` |
+| Components | **shadcn/ui** | latest | Radix primitives + Tailwind; accessible, unstyled, copy-pasted into `src/components/ui/`. **Chosen UI library, see decision record below** |
+| Forms | **React Hook Form** | 7.x | Performant; uncontrolled inputs; integrates with Zod via `@hookform/resolvers` (7.x supports Zod 4) |
+| Validation | **Zod** | 4.x | Schemas validate form input and (later) data read from storage; infer TypeScript types from them |
 | HTTP | **Axios** | 1.x | Interceptors for token refresh; used as the RTK Query transport |
 | Notifications | **React Hot Toast** | 2.x | 1-line toasts; accessible; works in Suspense |
 | Icons | **Lucide React** | latest | Tree-shakable SVG icons |
-| Dates | **date-fns** | 3.x | Lightweight, immutable date helpers |
-| Payments | **@stripe/stripe-js** | 3.x | Stripe Elements for PCI-compliant card input |
-| Testing | **Vitest + RTL** | latest | Same engine as backend; `@testing-library/react` |
+| Dates | **date-fns** | 4.x | Lightweight, immutable date helpers |
+| Payments | **@stripe/stripe-js** | 10.x | Stripe Elements for PCI-compliant card input |
+| Testing (unit/component) | **Vitest + RTL + MSW** | latest | Same engine as backend; `@testing-library/react`; MSW mocks the API. Installed, but no `vitest.config.ts` or `test` script yet |
+| Testing (E2E) | **Playwright** | 1.x | Real browser against the real frontend + backend; covers auth flows that unit tests cannot (reload, cookies, redirects). See section 10 |
 | Linting | **ESLint + Prettier** | latest | Enforce consistent code style |
 
 ### Why these choices (the interview answer)
@@ -52,6 +54,27 @@ Tailwind       = no class name collisions; delete CSS safely
 shadcn/ui      = you OWN the component source; Radix handles a11y
 Zod            = validation runs in browser AND Node; one source of truth
 ```
+
+### UI library decision record
+
+```
+Status:        Accepted — 2026-12-17
+Decision:      shadcn/ui (Radix + Tailwind). Components live in src/components/ui/.
+Alternative:   MUI (Material UI). Installed and tried on the Login page, then replaced by
+               shadcn/ui. Not chosen.
+```
+
+**Why shadcn/ui and not MUI**
+
+- Tailwind is already the styling system. MUI brings a second one (Emotion CSS-in-JS), so two styling engines would ship in one bundle and compete over the same elements.
+- shadcn/ui copies the component source into the repo. The team owns it and can change it. MUI is a dependency whose internals are customised through its theme.
+- Radix primitives give the accessibility behaviour (focus, keyboard, ARIA) in both cases.
+
+**Trade-off accepted:** shadcn/ui has no ready-made data grid or date picker. Add focused libraries per need (TanStack Table for admin tables, a date picker built on `react-day-picker`).
+
+**Pending cleanup:** `@mui/material`, `@emotion/react` and `@emotion/styled` are still in `package.json` but no file in `src/` imports them. Remove them (`npm uninstall ...`) once confirmed.
+
+**Shadcn CLI gotcha:** the CLI resolves the `@/` alias from the **root** `tsconfig.json`. That file needs `compilerOptions.paths`, or the CLI creates a literal `@` folder at the project root. This is already fixed (`"@/*": ["./src/*"]`). TypeScript 6 deprecates `baseUrl`, so `paths` uses `./src/*` without it.
 
 ---
 
@@ -155,7 +178,7 @@ ecommerce-frontend/
 │   │   ├── cart/                   # CartDrawer, CartItem
 │   │   └── common/                 # LoadingSpinner, ErrorBoundary, EmptyState
 │   ├── hooks/                      # Custom hooks (thin wrappers over store)
-│   │   ├── useAuth.ts              # selects authSlice via useAppSelector
+│   │   ├── useAuth.ts              # selects authSlice: user, isAuthenticated, isAdmin, isBootstrapped
 │   │   ├── useCart.ts              # cart items (RTK Query) + drawer state (slice)
 │   │   └── useToast.ts
 │   ├── pages/                      # Route-level components (one per URL)
@@ -187,13 +210,16 @@ ecommerce-frontend/
 │   │       ├── Products.tsx
 │   │       └── AdminOrders.tsx
 │   ├── store/                      # Redux Toolkit
-│   │   ├── index.ts                # configureStore; exports store, RootState, AppDispatch
+│   │   ├── index.ts                # configureStore; exports store, RootState, AppDispatch; registers axios auth handlers
 │   │   ├── hooks.ts                # useAppDispatch, useAppSelector (typed)
+│   │   ├── restoreSession.ts       # (planned) refresh + GET /users/me on app start, see section 5
 │   │   └── slices/
-│   │       ├── authSlice.ts        # user, accessToken, status; setCredentials, clearAuth
+│   │       ├── authSlice.ts        # user, accessToken, isBootstrapped; setCredentials, setAccessToken, setBootstrapped, clearAuth
 │   │       └── cartUiSlice.ts      # drawer open/closed
 │   ├── types/                      # TypeScript interfaces
 │   │   ├── auth.types.ts
+│   │   ├── user.types.ts
+│   │   ├── enums.ts                # UserRole, UserStatus as `as const` objects + union types
 │   │   ├── product.types.ts
 │   │   └── order.types.ts
 │   ├── lib/                        # Pure helpers
@@ -206,21 +232,59 @@ ecommerce-frontend/
 │   │   └── AdminRoute.tsx          # Redirect if not ADMIN
 │   ├── App.tsx
 │   ├── main.tsx
-│   └── index.css                   # Tailwind directives
-├── .env.development                # VITE_API_URL=http://localhost:4000
-├── .env.production                 # VITE_API_URL=https://api.shopwave.com
+│   └── index.css                   # @import "tailwindcss" (Tailwind v4) + shadcn theme variables
+├── e2e/                            # Playwright tests (outside src/, not bundled)
+│   ├── smoke.spec.ts               # setup check: backend /ready + login page renders
+│   └── *.spec.ts                   # one file per user flow (auth, protected routes, ...)
+├── docs/env-files.md               # every .env file: who reads it, committed or not
+├── .env                            # shared defaults, intentionally near-empty (git-ignored by repo root)
+├── .env.development                # VITE_API_URL=http://localhost:4000/api/v1   (committed, no secrets)
+├── .env.production                 # VITE_API_URL=<deployed API>/api/v1          (committed, placeholder for now)
+├── .env.e2e.example                # template for Playwright settings            (committed)
+├── .env.e2e.local                  # real E2E settings + test accounts           (git-ignored, *.local)
+├── playwright.config.ts            # E2E config: baseURL, webServer for backend + frontend
 ├── index.html
-├── vite.config.ts
-├── tailwind.config.ts
-├── tsconfig.json
-├── .eslintrc.json
+├── vite.config.ts                  # react + @tailwindcss/vite plugins, "@" alias
+├── components.json                 # shadcn/ui CLI settings
+├── tsconfig.json                   # solution file: references + `paths` (needed by the shadcn CLI)
+├── tsconfig.app.json               # src/ (strict, "@/*" alias)
+├── tsconfig.node.json              # vite.config.ts, playwright.config.ts, e2e/
+├── eslint.config.js                # flat config (ESLint 10)
 └── package.json
 ```
 
-### Current status (2026-12-03)
+### Current status (2026-12-17)
 
-- Installed: `@reduxjs/toolkit`, `react-redux`. Removed: `zustand`, `@tanstack/react-query`, `@tanstack/react-query-devtools` (no source file imported them).
-- Created, still empty: `store/` (index, hooks, slices/authSlice, slices/cartUiSlice); `api/baseApi.ts`, `api/axiosBaseQuery.ts`, and all seven `api/endpoints/*.api.ts`. Filled in by SP-004 and SP-005.
+**Done and verified**
+
+- State: `@reduxjs/toolkit`, `react-redux` installed; `zustand` and TanStack Query removed. `store/index.ts`, `store/hooks.ts` and `authSlice.ts` are complete (`clearAuth` keeps `isBootstrapped: true`).
+- HTTP: `axiosClient.ts` (request interceptor, single-flight refresh, retry once), `axiosBaseQuery.ts`, `baseApi.ts`.
+- Endpoints: `auth.api.ts` has **login** and **logout** only.
+- UI: shadcn/ui components in `src/components/ui/`; **Login page** wired end to end (React Hook Form + Zod + RTK Query, dev-only demo accounts block). Login verified in Redux DevTools (user and token in state).
+- Routing: full route tree in `routes/index.tsx`, including `/register`.
+- Tooling: Playwright E2E setup (section 10) and env files.
+
+**Still stubs (0-3 lines)**: `cart.api.ts`, `catalog.api.ts`, `orders.api.ts`, `payments.api.ts`, `account.api.ts`, `admin.api.ts`, `cartUiSlice.ts`, and every page except Login (Home, Register, and the rest).
+
+**In progress / next, in order**
+
+1. Session restore (section 5): export `refreshAccessToken`, add `restoreSession`, call it once on app start.
+2. `useAuth.ts`: individual selectors, expose `isBootstrapped`.
+3. `ProtectedRoute` / `AdminRoute`: wait while `!isBootstrapped`; fix the AdminRoute role check (it compares a literal with itself).
+4. First E2E auth tests (SP-055).
+
+### Open decisions and cleanup
+
+| Item | State |
+|---|---|
+| Remove unused MUI packages (`@mui/material`, `@emotion/*`) | Recommended, waiting for approval |
+| Toast library: `react-hot-toast` is listed in this plan, but the installed shadcn `ui/sonner.tsx` wraps **Sonner**. Both are in `package.json` | Pick one, remove the other |
+| Delete `api/baseQueryWithReauth.ts` (duplicate fetch-based refresh, not used by `baseApi`) | Recommended |
+| Delete empty `hooks/useAuth.type.ts` (breaks the `*.types.ts` naming rule) | Recommended |
+| `onLogout` in `store/index.ts` sets `window.location.href`, a hard reload that wipes Redux memory | Replace with a router navigation (guards already redirect) |
+| `Checkout.tsx` and `OrderConfirmation.tsx` live in `pages/catalog/`, this plan says `pages/checkout/` | Move the files or change the plan |
+| Login password rule is `min(1)`; align with the backend password policy | To do |
+| Guest cart in `localStorage` or server-only | Waiting for decision (section 5) |
 
 ### Dependency direction (avoid circular imports)
 
@@ -243,6 +307,8 @@ logout/refresh callbacks into `axiosClient.ts` once at startup. Importing the st
 | Slice exports | Named actions, named selectors, default reducer | `export default authSlice.reducer` |
 | Typed hooks | Only in `store/hooks.ts`. Components never import `useSelector` directly | `useAppSelector(selectCurrentUser)` |
 | Custom hooks | `use<Thing>.ts` in `src/hooks/`. Use `.ts` unless the file returns JSX | `useAuth.ts` (not `.tsx`) |
+| Enums | No native `enum` (`erasableSyntaxOnly`). Use an `as const` object plus a union type | `UserRole.ADMIN`, `type UserRole = (typeof UserRole)[keyof typeof UserRole]` |
+| Auth state | `isBootstrapped` means "the startup session check has finished". `accessToken === null` alone does not mean "logged out" | see section 5 |
 | Types | `<domain>.types.ts` only, all in `src/types/`. Never a `*.type.ts` or a types file inside `hooks/` | `user.types.ts`, `auth.types.ts` |
 | Store imports | Store may import `api/` and `types/`. It never imports `pages/`, `components/`, or `routes/` | enforced by review |
 
@@ -254,6 +320,8 @@ Store wiring: `main.tsx` wraps `<App />` in `<Provider store={store}>` (react-re
 ## 4. API Integration Map
 
 > Backend base URL: `http://localhost:4000/api/v1`
+>
+> **Verification status:** the **Account** table was checked against the backend routes (`account.routes.ts`) on 2026-12-17. The other tables are from the original plan and must be checked against the backend before each epic starts.
 
 Every endpoint below is defined as an RTK Query endpoint with `baseApi.injectEndpoints()`
 in `src/api/endpoints/*.api.ts`. Each endpoint declares `providesTags` or `invalidatesTags`.
@@ -267,8 +335,9 @@ in `src/api/endpoints/*.api.ts`. Each endpoint declares `providesTags` or `inval
 | Login | POST | `/auth/login` |
 | OTP Request | POST | `/auth/otp/request` |
 | OTP Verify | POST | `/auth/otp/verify` |
-| Refresh Token | POST | `/auth/refresh` |
-| Logout | POST | `/auth/logout` |
+| Refresh Token | POST | `/auth/refresh` (returns token fields only, **no user**) |
+| Restore session (after refresh) | GET | `/users/me` |
+| Logout | POST | `/auth/logout` (204, clears the cookie) |
 | Forgot Password | POST | `/auth/forgot-password` |
 | Reset Password | POST | `/auth/reset-password` |
 | Change Password | POST | `/auth/change-password` |
@@ -310,15 +379,17 @@ in `src/api/endpoints/*.api.ts`. Each endpoint declares `providesTags` or `inval
 
 | Frontend Action | Method | Endpoint |
 |---|---|---|
-| Get Profile | GET | `/account/me` |
-| Update Profile | PATCH | `/account/me` |
-| Upload Avatar | POST | `/account/me/avatar` |
-| List Addresses | GET | `/account/addresses` |
-| Add Address | POST | `/account/addresses` |
-| Update Address | PATCH | `/account/addresses/:id` |
-| Delete Address | DELETE | `/account/addresses/:id` |
-| Get Wishlist | GET | `/account/wishlist` |
-| Toggle Wishlist | POST | `/account/wishlist/:productId` |
+| Get Profile | GET | `/users/me` |
+| Update Profile | PATCH | `/users/me` |
+| Upload Avatar | POST | `/users/me/avatar` |
+| List Addresses | GET | `/addresses` |
+| Add Address | POST | `/addresses` |
+| Update Address | PATCH | `/addresses/:id` |
+| Delete Address | DELETE | `/addresses/:id` |
+| Set Default Address | POST | `/addresses/:id/default` |
+| Get Wishlist | GET | `/wishlist` |
+| Add to Wishlist | PUT | `/wishlist/:productId` |
+| Remove from Wishlist | DELETE | `/wishlist/:productId` |
 
 ### Admin
 
@@ -351,19 +422,73 @@ in `src/api/endpoints/*.api.ts`. Each endpoint declares `providesTags` or `inval
 **Decision:**
 - `accessToken` → held in `authSlice` memory only. Never persisted, never serialized to storage.
 - `refreshToken` → sent as HttpOnly cookie by the backend (`/api/v1/auth` endpoints only).
-- On page load → call `/auth/refresh` once (cookie is sent automatically) to restore the session.
+- On page load → restore the session (next subsection). The cookie is sent automatically.
+
+Backend facts this design depends on:
+
+- Access token lifetime: `ACCESS_TOKEN_TTL_SECONDS`, default 900 (15 min).
+- Refresh cookie `refresh_token`: HttpOnly, `SameSite=Strict`, path `/api/v1/auth`, `Secure` only in production.
+- Refresh tokens **rotate**, and the backend detects reuse of a used token (the session can be revoked). Two refresh calls with the same cookie are dangerous.
+- CORS allows credentials, and `CORS_ORIGINS` must include the frontend origin.
+
+### Session restore (bootstrap) — decided 2026-12-17
+
+The access token is in memory, so after a reload `accessToken` is `null`. But `null` means two different things: "logged out" or "not checked yet". `isBootstrapped` tells them apart.
+
+| `isBootstrapped` | `accessToken` | Meaning | Guards do |
+|---|---|---|---|
+| `false` | `null` | Checking the session | Show a loader. Do **not** redirect |
+| `true` | token | Logged in | Render the page |
+| `true` | `null` | Logged out | Redirect to `/login` |
+
+Flow, run once at app start (`store/restoreSession.ts`):
+
+```
+POST /auth/refresh       → new access token (stored through the single-flight refreshAccessToken)
+GET  /users/me           → the user (refresh does not return it)
+dispatch setCredentials({ user, accessToken })
+finally dispatch setBootstrapped()   ← always, success or failure, so the loader never hangs
+```
+
+- `clearAuth` must keep `isBootstrapped: true`, or a logout would send the app back to the loader.
+- Reuse the **same single-flight** `refreshAccessToken()` as the interceptor. React StrictMode runs effects twice in development, and a second refresh with a rotated cookie could trip the backend's reuse detection.
+- A timeout for a hung restore request is deferred.
+- Notes: `docs/doubts/session-bootstrap-notes.md` (scenarios A to I), `docs/interview/session-bootstrap-interview.md`.
 
 ### Axios Interceptor Strategy
 
 ```
 Request interceptor  → attach Authorization: Bearer <accessToken>
-Response interceptor → on 401 (and the failing request is not /auth/refresh itself):
+Response interceptor → on 401 with code TOKEN_EXPIRED, when the request
+                       - is not already retried (`_retried` flag), and
+                       - is not an auth path (NO_REFRESH_PATHS):
                        join the in-flight refresh, or start one
                        → retry the original request once with the new token
-                       → refresh fails: dispatch clearAuth, redirect to /login
+                       → refresh fails: onLogout() (dispatch clearAuth), reject the error
 ```
 
-This is the **silent token refresh** pattern.
+This is the **silent token refresh** pattern. The retry sits **after** the try/catch that handles the refresh, so a failed retry is not mistaken for a failed refresh. Notes: `docs/doubts/axios-refresh-doubts.md`.
+
+### Client Storage Policy (localStorage and friends)
+
+The token rules above stay absolute. For everything else:
+
+| Safe to store (UI convenience) | Never store |
+|---|---|
+| Theme (light/dark) | Access or refresh token (any form) |
+| Guest cart (product IDs and quantities only) — pending decision | Passwords, OTP codes, card data |
+| Recently viewed product IDs | Full user profile or other PII |
+| Search terms, product-list filters and sort | Role or permissions as an authority (the backend decides) |
+| Cookie consent, dismissed banners | API response caches (RTK Query owns the cache) |
+| Optional hint "has logged in before" (to skip the startup refresh for first-time visitors) — pending decision | Anything that grants access if read by another script |
+
+Rules:
+
+1. Wrap every read and write in `try/catch` (private mode or a full quota throws).
+2. Version the key, for example `shopwave:v1:cart`.
+3. Validate on read with a Zod schema. Storage is user-editable input, not trusted data.
+4. On logout, clear user-specific entries.
+5. If `redux-persist` is ever used, **whitelist UI slices only**. Never `auth`, never the RTK Query cache.
 
 **Single-flight refresh (required):** when the access token expires, many requests can
 fail with 401 at the same moment. Each must not fire its own `/auth/refresh`. The first 401
@@ -406,13 +531,14 @@ Add to `index.html`:
 |---|---|---|---|
 | SP-001 | Scaffold Vite + React + TS project | 1 | Vite config, TSConfig paths |
 | SP-002 | Install & configure Tailwind + shadcn/ui | 1 | CSS toolchain, cn() utility |
-| SP-003 | Setup React Router v6 (route tree, nested routes) | 2 | Outlet, route guards |
+| SP-003 | Setup React Router v7 (route tree, nested routes) | 2 | Outlet, route guards |
 | SP-004 | Axios client: base URL, interceptors, single-flight token refresh | 3 | Token refresh flow, retry logic, concurrency |
 | SP-005 | Redux store: configureStore, typed hooks, authSlice, RTK Query baseApi over axios | 5 | Slices, typed hooks, RTK Query setup |
 | SP-006 | Layout: Navbar + Footer + mobile menu | 2 | Responsive Tailwind, reading Redux state |
-| SP-007 | ProtectedRoute + AdminRoute guards (via useAuth) | 1 | HOC pattern, declarative auth |
+| SP-007 | ProtectedRoute + AdminRoute guards (via useAuth); wait for `isBootstrapped`, return to the original page after login | 1 | Layout routes with `<Outlet/>`, `<Navigate>`, `location.state.from` |
+| SP-056 | Session restore on app start: export `refreshAccessToken`, `restoreSession`, `isBootstrapped` flow | 3 | Three-state auth, single-flight refresh vs StrictMode and token rotation |
 
-**Sprint 1 Total: 15 points**
+**Sprint 1 Total: 18 points**
 
 ---
 
@@ -517,16 +643,17 @@ Add to `index.html`:
 | SP-048 | Loading skeletons everywhere | 2 | Tailwind animate-pulse |
 | SP-049 | Responsive design audit (mobile) | 2 | Tailwind sm/md/lg breakpoints |
 | SP-050 | SEO: document title + meta tags per page | 1 | react-helmet or useEffect title |
-| SP-051 | Environment config (.env.development, .env.production) | 1 | VITE_ prefix rules |
+| SP-051 | Environment config (.env.development, .env.production, .env.e2e.*) — **done**, see `docs/env-files.md` | 1 | VITE_ prefix rules, mode-specific files, build-time inlining |
 | SP-052 | Unit tests for Axios interceptors, single-flight refresh, and auth slice | 3 | Vitest, msw (mock service worker) |
 | SP-053 | Accessibility audit (keyboard nav, ARIA) | 2 | axe-core, skip links |
 | SP-054 | Route-level code splitting (React.lazy) for bundle size | 2 | Dynamic import, Suspense boundaries, admin code excluded from customer bundle |
+| SP-055 | Playwright E2E: setup (**done**), login + guard redirect + session-watch (**done**); still to do: reload keeps session (needs SP-056), return-to-page, admin redirect for a customer, logout | 3 | Locators, web-first assertions, `storageState`, route interception |
 
-**Sprint 8 Total: 15 points**
+**Sprint 8 Total: 18 points**
 
 ---
 
-### Grand Total: ~116 Story Points (~35–45 developer-days)
+### Grand Total: ~124 Story Points (~35–45 developer-days)
 
 ---
 
@@ -780,7 +907,7 @@ After completing each epic you should be able to answer:
 | Epic | You Should Understand |
 |---|---|
 | 1 — Foundation | Why Redux Toolkit over plain Redux; how Axios interceptors chain; why RTK Query needs a custom baseQuery to keep Axios |
-| 2 — Auth | Silent token refresh with a single in-flight refresh; why access tokens live in Redux memory, never in localStorage or redux-persist |
+| 2 — Auth | Silent token refresh with a single in-flight refresh; why access tokens live in Redux memory, never in localStorage or redux-persist; why `isBootstrapped` exists and what the three auth states are |
 | 3 — Catalog | URL as state (why filters live in searchParams not Redux); how RTK Query caches by query args |
 | 4 — Cart | Optimistic updates and rollback with `onQueryStarted`; why cart lives in Redis not DB |
 | 5 — Checkout | Idempotency keys; PCI compliance and why Stripe Elements exist |
@@ -804,11 +931,16 @@ npm install @reduxjs/toolkit react-redux axios react-hook-form zod
 # Dev server (connects to backend on :4000)
 npm run dev        # → http://localhost:5173
 
-# Type check
-npx tsc --noEmit
+# Type check (the root tsconfig only has references, so a plain `tsc --noEmit` checks nothing)
+npx tsc -b                                  # or: npx tsc -p tsconfig.app.json --noEmit
 
-# Run tests
-npm test
+# Run unit/component tests (Vitest is installed, but there is no `test` script or vitest.config.ts yet)
+npx vitest run
+
+# Run end-to-end tests (Playwright; starts backend + frontend if not already running)
+npm run test:e2e           # headless
+npm run test:e2e:ui        # interactive UI mode
+npm run test:e2e:report    # open the last HTML report
 
 # Build for production
 npm run build
@@ -829,12 +961,73 @@ open http://localhost:4000/api/docs
 
 ---
 
+## 10. Testing Strategy & Environment Files
+
+### Decision record
+
+```
+Status:      Accepted — 2026-12-17
+Decision:    Vitest + Testing Library + MSW for unit/component tests.
+             Playwright for a SMALL set of end-to-end tests on critical flows.
+Why E2E:     The access token is memory-only and the refresh token is an HttpOnly cookie.
+             Reload, cookie path, CORS and redirects only show up in a real browser.
+```
+
+### Test pyramid for ShopWave
+
+| Level | Tool | Covers | Where |
+|---|---|---|---|
+| Unit | Vitest | `authSlice` reducers, interceptor single-flight refresh | next to the code (`*.test.ts`) |
+| Component | Vitest + RTL + MSW | Login form states, guards | next to the code |
+| **E2E** | **Playwright** | login, reload keeps session, protected/admin redirects, logout | `e2e/*.spec.ts` |
+
+Keep E2E to critical flows only: it is the slowest and most expensive layer.
+
+### E2E configuration (decided)
+
+- `baseURL` = the **frontend** (`http://localhost:5173`), not `VITE_API_URL`. The Playwright config runs in Node and does not read Vite's `.env` files.
+- `webServer` is an **array**: backend (`npm run dev` in the backend folder, ready when `/ready` answers, because it checks Postgres and Redis) and frontend (`npm run dev` with `--strictPort`).
+- `reuseExistingServer` is on locally, off in CI.
+- One browser (Chromium) until the suite is stable. Trace and screenshot only on failure.
+- Settings come from `.env.e2e.local` (git-ignored); the shell overrides the file.
+- `e2e/` lives outside `src/`. If a `vitest.config.ts` is added, it must exclude `e2e/**`.
+- Test accounts are the backend's dev seed users. Never real credentials. Saved logins (`storageState`) contain cookies, so they go under `playwright/.auth/` (git-ignored).
+
+### E2E progress (2026-12-17)
+
+- `e2e/auth.spec.ts`: wrong password, admin and customer login (lands on `/`, Redux holds token + user + role), logged-out redirect to `/login`. 4 pass; "return to the wanted page" is `test.fixme` until `ProtectedRoute` passes `state={{ from }}`.
+- `e2e/session-watch.spec.ts` (`npm run test:e2e:watch`): keeps the browser open for `E2E_WATCH_MINUTES` (10 by default in `.env.e2e.watch`), checks every `E2E_WATCH_INTERVAL_SECONDS` that the auth state is present with zero full reloads, and records every auth change with `store.subscribe`.
+- **Decision:** the store is exposed as `window.__store` **only** when `import.meta.env.DEV` is true (`src/store/index.ts`). Verified: a production build contains 0 occurrences. Helpers return `hasToken: boolean`, never the token, because values returned from `page.evaluate` end up in traces.
+- Beginner guide: `docs/doubts/playwright-how-it-works.md`.
+
+### Known follow-ups
+
+- **Browser matrix deferred (decided 2026-12-17):** for now only Playwright's bundled Chromium is used, in a visible window (`headless: false`, `slowMo: 300` for watching). An `edge` project exists but is opt-in (`E2E_EDGE=1`): on this managed PC an admin policy disables DevTools remote debugging for Edge, so Playwright cannot launch it. Revisit later (ask IT, or run Edge/Firefox/WebKit in CI). Before CI, make `headless` depend on `CI` and `slowMo` opt-in.
+- The generated `.github/workflows/playwright.yml` sits inside this folder, but the git root is two levels up, so GitHub ignores it. It also has no backend or database, so it would fail. Revisit with CI.
+- First real E2E test that is expected to **fail** until the session-restore step exists: "reload keeps me logged in".
+
+### Environment files
+
+Full table and variable reference: [`docs/env-files.md`](docs/env-files.md).
+
+| File | Read by | Committed |
+|---|---|---|
+| `.env` | Vite, every mode (kept near-empty) | No (repo-root ignore) |
+| `.env.development` | Vite, `npm run dev` | Yes |
+| `.env.production` | Vite, `npm run build` | Yes (placeholder URL for now) |
+| `.env.e2e.example` | template | Yes |
+| `.env.e2e.local` | Playwright config (Node) | No |
+
+Rules: only `VITE_*` variables reach the browser, and they are public. Values are inlined at build time. `VITE_API_URL` must end in `/api/v1` because the refresh cookie path is `/api/v1/auth`.
+
+---
+
 ## Quick Reference — Key Concepts to Read Before Each Epic
 
 | Epic | Read First |
 |---|---|
 | Foundation | [Redux Toolkit Quick Start](https://redux-toolkit.js.org/tutorials/quick-start) |
-| Foundation | [React Router v6 Tutorial](https://reactrouter.com/en/main/start/tutorial) |
+| Foundation | [React Router Tutorial](https://reactrouter.com/en/main/start/tutorial) (the project uses v7 in library mode) |
 | Auth | [RTK Query mutations](https://redux-toolkit.js.org/rtk-query/usage/mutations) |
 | Auth | [RTK Query custom baseQuery](https://redux-toolkit.js.org/rtk-query/usage/customizing-queries) |
 | Catalog | [URL as state — React Router searchParams](https://reactrouter.com/en/main/hooks/use-search-params) |
@@ -844,4 +1037,4 @@ open http://localhost:4000/api/docs
 
 ---
 
-*Plan version 1.1 — 2026-12-03 — ShopWave Frontend. Supersedes v1.0 (Zustand + TanStack Query); see section 2 for the decision record.*
+*Plan version 1.3 — 2026-12-17 — ShopWave Frontend. v1.3 refreshes the stack versions (React 19, TS 6, Vite 8, Tailwind 4, Zod 4, Router 7), records the shadcn-over-MUI decision, the session-bootstrap design and the client storage policy, corrects the Account API paths, and adds SP-056. v1.2 added Playwright E2E, env-file layout (section 10) and SP-055. v1.1 superseded v1.0 (Zustand + TanStack Query); see section 2 for the decision record.*
